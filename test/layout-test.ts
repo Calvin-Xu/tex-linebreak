@@ -421,9 +421,15 @@ describe('layout', () => {
       const f = readLayoutFixture(fixture);
       f.outputs.forEach(({ lines, layoutOptions }) => {
         const measure = (text: string) => text.length * 5;
-        const items = layoutItemsFromString(f.input, measure);
+        // The fixture's expected lines were made with the library's original glue: a space that
+        // stretches by 1.5 times its width and shrinks by all but 2 of its 5 units.
+        const items = layoutItemsFromString(f.input, measure, undefined, {
+          spaceStretch: 1.5,
+          spaceShrink: 3 / 5,
+        });
         const breakpoints = breakLines(items, layoutOptions.lineWidths, layoutOptions);
-        const itemText = (item: TextInputItem) => (item.type == 'box' ? item.text : ' ');
+        const itemText = (item: TextInputItem) =>
+          item.type === 'box' ? item.text : item.type === 'glue' ? ' ' : '';
 
         // Check that breakpoints occur at expected positions.
         const actualLines = chunk(breakpoints, 2)

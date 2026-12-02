@@ -1,3 +1,49 @@
+# tex-linebreak, with TeX's settings
+
+This is a fork of Robert Knight's [tex-linebreak](https://github.com/robertknight/tex-linebreak). The
+line breaking is the same Knuth–Plass algorithm, but paragraphs are now set with TeX's own parameters,
+two bugs are fixed, and `justifyContent` can apply refinements in the manner of LaTeX's
+[microtype](https://ctan.org/pkg/microtype) package.
+
+## What this fork changes
+
+- **TeX's defaults.** The library let an interword space shrink to 3 px and stretch to twice its width
+  in the first pass, which it tried before any hyphenation, and it charged nothing for consecutive
+  hyphenated lines or for a tight line next to a loose one. The defaults are now TeX's (`TEX_DEFAULTS`):
+
+  | Option | Default | TeX |
+  |---|---|---|
+  | `spaceStretch`, `spaceShrink` | 1/2 and 1/3 of a space | the interword glue of TeX's fonts |
+  | `hyphenPenalty`, `explicitHyphenPenalty` | 50 | `\hyphenpenalty`, `\exhyphenpenalty` |
+  | `doubleHyphenPenalty` | 10000 | `\doublehyphendemerits` |
+  | `adjacentLooseTightPenalty` | 10000 | `\adjdemerits` |
+  | `pretolerance` | 100 (a negative value skips the pass without hyphenation) | `\pretolerance` |
+  | `tolerance` | 200, relaxed only if no breaks meet it | `\tolerance` |
+
+  `justifyContent`, `layoutItemsFromString` and `layoutText` take these as a final `options` argument.
+- **No-break spaces keep words together.** Text used to be split at every `\s`, so U+00A0 was a
+  break point. No-break spaces (U+00A0, U+2007, U+202F) now join the words on either side.
+- **No doubled hyphens.** A line may break after a hyphen or dash already in the text (as TeX's
+  `\exhyphenpenalty` breaks do), and no second hyphen is added. Before, a hyphenator that split
+  "1.4B-parameter" after its hyphen produced "1.4B--".
+- **Microtype, if asked for.** `justifyContent(elements, hyphenate, { microtype: true })` adjusts
+  letter spacing by up to 1.2% of the font size per character, taking up to half of each line's slack,
+  so that word spaces vary less (like font expansion). It also lets punctuation and hyphens at the end
+  of a line hang into the margin (character protrusion). `MICROTYPE_DEFAULTS` lists the amounts. Pass
+  an object instead of `true` to change them.
+
+```js
+import enUsPatterns from 'hyphenation.en-us';
+import { createHyphenator, justifyContent } from 'tex-linebreak';
+
+const hyphenate = createHyphenator(enUsPatterns);
+justifyContent(Array.from(document.querySelectorAll('p')), hyphenate, { microtype: true });
+```
+
+The rest of this README is the original project's.
+
+---
+
 # tex-linebreak
 
 ![npm version](https://img.shields.io/npm/v/tex-linebreak.svg)

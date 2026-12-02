@@ -5,6 +5,17 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.10.0] - Unreleased (TeX-settings fork)
+
+ - Set paragraphs with TeX's parameters by default: interword glue that stretches by 1/2 and shrinks by
+   1/3 of a space, `\hyphenpenalty` and `\exhyphenpenalty` 50, `\doublehyphendemerits` and `\adjdemerits`
+   10000, and `\pretolerance` 100 and `\tolerance` 200 for the passes without and with hyphenation. All
+   are options (`TypesettingOptions`, `TEX_DEFAULTS`) of `justifyContent`, `layoutItemsFromString` and
+   `layoutText`.
+ - Keep words joined by a no-break space (U+00A0, U+2007, U+202F) together.
+ - Allow a break after a hyphen or dash already in the text without adding a second hyphen.
+ - Add an opt-in `microtype` option to `justifyContent`: per-line letter spacing and character protrusion.
+
 ## [0.9.0] - 2026-04-22
 
  - Improve breakpoint selection when items have negative width (thanks @basil) -
