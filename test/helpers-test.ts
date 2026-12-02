@@ -47,25 +47,69 @@ describe('helpers', () => {
     });
 
     it('generates flagged penalty items at hyphenation points', () => {
-      const hyphenate = (w: string) => w.split('-');
+      const hyphenate = (w: string) => w.split('|');
       const measure = (w: string) => (w === '-' ? 1 : w.length * 5);
 
-      const items = layoutItemsFromString('hel-lo wo-rld', measure, hyphenate).map(
+      const items = layoutItemsFromString('hel|lo wo|rld', measure, hyphenate).map(
         // Strip `text` property if this is a `TextBox` or `TextGlue`
         (it) => (delete (it as any).text, it),
       );
 
       assert.deepEqual(items, [
         box(15),
-        penalty(1, 10, true),
+        penalty(1, 50, true),
         box(10),
-        glue(5, 3, 7.5),
+        glue(5, 5 * (1 / 3), 2.5),
         box(10),
-        penalty(1, 10, true),
+        penalty(1, 50, true),
         box(15),
         glue(0, 0, 1000),
         forcedBreak(),
       ]);
+    });
+
+    it("uses TeX's interword stretch and shrink unless set", () => {
+      const measure = (w: string) => w.length * 6;
+      const [, space] = layoutItemsFromString('a b', measure);
+      assert.deepEqual(space, { type: 'glue', width: 6, stretch: 3, shrink: 2, text: ' ' });
+
+      const [, custom] = layoutItemsFromString('a b', measure, undefined, {
+        spaceStretch: 1,
+        spaceShrink: 0.5,
+      });
+      assert.deepEqual(custom, { type: 'glue', width: 6, stretch: 6, shrink: 3, text: ' ' });
+    });
+
+    it('keeps words joined by a no-break space together', () => {
+      const measure = (w: string) => w.length * 5;
+      const items = layoutItemsFromString('In\u00a0Catilinam and', measure);
+      assert.deepEqual(
+        items.map((it) => it.type),
+        ['box', 'glue', 'box', 'glue', 'penalty'],
+      );
+      assert.equal((items[0] as any).text, 'In\u00a0Catilinam');
+    });
+
+    it('can break after a hyphen already in a word without adding another', () => {
+      const measure = (w: string) => w.length * 5;
+      const items = layoutItemsFromString('well-known', measure, (w) => [w]).map(
+        (it) => (delete (it as any).text, it),
+      );
+      assert.deepEqual(items, [
+        box(25),
+        penalty(0, 50, true),
+        box(25),
+        glue(0, 0, 1000),
+        forcedBreak(),
+      ]);
+    });
+
+    it('does not split a word at a leading hyphen or a lone dash', () => {
+      const measure = (w: string) => w.length * 5;
+      const texts = layoutItemsFromString('-5 \u2014 x', measure)
+        .filter((it) => it.type === 'box')
+        .map((it) => (it as any).text);
+      assert.deepEqual(texts, ['-5', '\u2014', 'x']);
     });
   });
 

@@ -1,6 +1,6 @@
 {
   "name": "tex-linebreak",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "type": "module",
   "main": "dist/index.cjs",
   "module": "dist/index.js",
@@ -21,7 +21,7 @@
   },
   "repository": {
     "type": "git",
-    "url": "https://github.com/robertknight/tex-linebreak.git"
+    "url": "https://github.com/Calvin-Xu/tex-linebreak.git"
   },
   "devDependencies": {
     "@types/node": "^25.6.0",
@@ -48,5 +48,6 @@
     "test": "vitest run",
     "watch": "vite build --watch"
   },
-  "dependencies": {}
+  "dependencies": {},
+  "description": "TeX's Knuth-Plass line breaking for the web, set with TeX's parameters (fork of robertknight/tex-linebreak)"
 }

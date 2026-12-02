@@ -204,6 +204,50 @@ describe('html', () => {
       });
     });
 
+    it('keeps words joined by a no-break space on one line', () => {
+      para.innerHTML = 'a b c d e f g h i j k l m n o p In\u00a0Catilinam q r s t u v w';
+      justifyContent(para);
+      const lines = extractLines(para);
+      assert.isTrue(lines.some((l) => l.includes('In\u00a0Catilinam')));
+    });
+
+    it('does not add a second hyphen when breaking after a hyphen in the text', () => {
+      para.innerHTML = 'tested a well-known example of hyphenated-compound breaking here';
+      justifyContent(para, hyphenate);
+      assert.notInclude(para.textContent!, '--');
+    });
+
+    it('applies letter spacing and protrusion only when microtype is enabled', () => {
+      justifyContent(para, hyphenate);
+      const plain = Array.from(para.querySelectorAll('span')).filter((s) => s.style.letterSpacing);
+      assert.equal(plain.length, 0);
+
+      justifyContent(para, hyphenate, { microtype: true });
+      const fontSize = parseFloat(getComputedStyle(para).fontSize);
+      const spaced = Array.from(para.querySelectorAll('span')).filter((s) => s.style.letterSpacing);
+      assert.isAbove(spaced.length, 0);
+      spaced.forEach((s) => {
+        assert.isAtMost(Math.abs(parseFloat(s.style.letterSpacing)), 0.012 * fontSize + 1e-9);
+      });
+    });
+
+    it('lets punctuation at the end of a line hang into the margin with microtype', () => {
+      para.style.width = '180px';
+      para.innerHTML =
+        'One line ends here, and another one follows it, so that a comma or a period may end a line.';
+      justifyContent(para, undefined, { microtype: true });
+      const right = para.getBoundingClientRect().right;
+      const lines = extractLines(para);
+      const endsWithComma = lines.slice(0, -1).some((l) => /[,.]$/.test(l));
+      if (endsWithComma) {
+        const range = document.createRange();
+        range.selectNodeContents(para);
+        const overhang =
+          Math.max(...Array.from(range.getClientRects()).map((r) => r.right)) - right;
+        assert.isAbove(overhang, 0.5);
+      }
+    });
+
     it('justifies multiple paragraphs', () => {
       const text = 'test that multiple paragraphs are justified';
       const p1 = createParagraph(text);

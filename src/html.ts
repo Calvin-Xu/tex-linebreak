@@ -11,6 +11,17 @@ import {
 } from './layout';
 import { textNodesInRange } from './util/range';
 import DOMTextMeasurer from './util/dom-text-measurer';
+import { hyphenateSegment } from './helpers';
+import {
+  TypesettingOptions,
+  MicrotypeOptions,
+  TEX_DEFAULTS,
+  MICROTYPE_DEFAULTS,
+  BREAKABLE_SPACE,
+  badnessToAdjustmentRatio,
+  isBreakableSpace,
+  splitAtExplicitHyphens,
+} from './typesetting';
 
 const NODE_TAG = 'insertedByTexLinebreak';
 
@@ -66,26 +77,27 @@ function addItemsForTextNode(
   items: DOMItem[],
   node: Text,
   measureFn: (context: Element, word: string) => number,
-  hyphenateFn?: (word: string) => string[],
+  hyphenateFn: ((word: string) => string[]) | undefined,
+  opts: TypesettingOptions,
 ) {
   const text = node.nodeValue!;
   const el = node.parentNode! as Element;
 
   const spaceWidth = measureFn(el, ' ');
-  const shrink = Math.max(0, spaceWidth - 3);
+  const stretch = spaceWidth * opts.spaceStretch;
+  const shrink = spaceWidth * opts.spaceShrink;
   const hyphenWidth = measureFn(el, '-');
-  const isSpace = (word: string) => /\s/.test(word.charAt(0));
 
-  const chunks = text.split(/(\s+)/).filter((w) => w.length > 0);
+  const chunks = text.split(BREAKABLE_SPACE).filter((w) => w.length > 0);
   let textOffset = 0;
 
   chunks.forEach((w) => {
-    if (isSpace(w)) {
+    if (isBreakableSpace(w)) {
       const glue: DOMGlue = {
         type: 'glue',
         width: spaceWidth,
         shrink,
-        stretch: spaceWidth,
+        stretch,
         node,
         start: textOffset,
         end: textOffset + w.length,
@@ -95,9 +107,10 @@ function addItemsForTextNode(
       return;
     }
 
-    if (hyphenateFn) {
-      const chunks = hyphenateFn(w);
-      chunks.forEach((c, i) => {
+    const segments = splitAtExplicitHyphens(w);
+    segments.forEach((segment, s) => {
+      const pieces = hyphenateSegment(segment, hyphenateFn);
+      pieces.forEach((c, i) => {
         const box: DOMBox = {
           type: 'box',
           width: measureFn(el, c),
@@ -107,11 +120,11 @@ function addItemsForTextNode(
         };
         textOffset += c.length;
         items.push(box);
-        if (i < chunks.length - 1) {
+        if (i < pieces.length - 1) {
           const hyphen: DOMPenalty = {
             type: 'penalty',
             width: hyphenWidth,
-            cost: 10,
+            cost: opts.hyphenPenalty,
             flagged: true,
             node,
             start: textOffset,
@@ -120,17 +133,20 @@ function addItemsForTextNode(
           items.push(hyphen);
         }
       });
-    } else {
-      const box: DOMBox = {
-        type: 'box',
-        width: measureFn(el, w),
-        node,
-        start: textOffset,
-        end: textOffset + w.length,
-      };
-      textOffset += w.length;
-      items.push(box);
-    }
+      if (s < segments.length - 1) {
+        // A break after a hyphen or dash already in the text adds nothing to the line.
+        const explicitHyphen: DOMPenalty = {
+          type: 'penalty',
+          width: 0,
+          cost: opts.explicitHyphenPenalty,
+          flagged: true,
+          node,
+          start: textOffset,
+          end: textOffset,
+        };
+        items.push(explicitHyphen);
+      }
+    });
   });
 }
 
@@ -141,7 +157,8 @@ function addItemsForElement(
   items: DOMItem[],
   element: Element,
   measureFn: (context: Element, word: string) => number,
-  hyphenateFn?: (word: string) => string[],
+  hyphenateFn: ((word: string) => string[]) | undefined,
+  opts: TypesettingOptions,
 ) {
   const {
     display,
@@ -163,7 +180,7 @@ function addItemsForElement(
     }
 
     // Add items for child nodes.
-    addItemsForNode(items, element, measureFn, hyphenateFn, false);
+    addItemsForNode(items, element, measureFn, hyphenateFn, opts, false);
 
     // Add box for margin/border/padding at end of box.
     const rightMargin =
@@ -195,16 +212,17 @@ function addItemsForNode(
   items: DOMItem[],
   node: Node,
   measureFn: (context: Element, word: string) => number,
-  hyphenateFn?: (word: string) => string[],
+  hyphenateFn: ((word: string) => string[]) | undefined,
+  opts: TypesettingOptions,
   addParagraphEnd = true,
 ) {
   const children = Array.from(node.childNodes);
 
   children.forEach((child) => {
     if (child instanceof Text) {
-      addItemsForTextNode(items, child, measureFn, hyphenateFn);
+      addItemsForTextNode(items, child, measureFn, hyphenateFn, opts);
     } else if (child instanceof Element) {
-      addItemsForElement(items, child, measureFn, hyphenateFn);
+      addItemsForElement(items, child, measureFn, hyphenateFn, opts);
     }
   });
 
@@ -309,26 +327,47 @@ function isTextOrInlineElement(node: Node) {
 }
 
 /**
- * Wrap text nodes in a range and adjust the inter-word spacing.
+ * Wrap text nodes in a range and adjust the inter-word and letter spacing.
  *
- * @param r - The range to wrap
+ * A no-break space joins words rather than separating them, so it keeps its natural width.
+ *
+ * @param texts - The text nodes on the line, from `textNodesInRange`
  * @param wordSpacing - The additional spacing to add between words in pixels
+ * @param letterSpacing - The additional spacing to add between letters in pixels
  */
-function addWordSpacing(r: Range, wordSpacing: number) {
-  // Collect all text nodes in range, skipping any non-inline elements and
-  // their children because those are treated as opaque blocks by the line-
-  // breaking step.
-  const texts = textNodesInRange(r, isTextOrInlineElement);
-
+function setLineSpacing(texts: Text[], wordSpacing: number, letterSpacing = 0) {
+  const wrappers: HTMLElement[] = [];
   for (let t of texts) {
     const wrapper = document.createElement('span');
     tagNode(wrapper);
     wrapper.style.wordSpacing = `${wordSpacing}px`;
+    if (letterSpacing !== 0) {
+      wrapper.style.letterSpacing = `${letterSpacing}px`;
+    }
     t.parentNode!.replaceChild(wrapper, t);
     wrapper.appendChild(t);
-  }
+    wrappers.push(wrapper);
 
-  return texts;
+    if (wordSpacing !== 0 && t.nodeValue!.includes('\u00a0')) {
+      const parts = t.nodeValue!.split('\u00a0');
+      const frag = document.createDocumentFragment();
+      parts.forEach((part, i) => {
+        if (i > 0) {
+          const nbsp = document.createElement('span');
+          tagNode(nbsp);
+          nbsp.style.wordSpacing = '0px';
+          nbsp.textContent = '\u00a0';
+          frag.appendChild(nbsp);
+        }
+        if (part) {
+          frag.appendChild(document.createTextNode(part));
+        }
+      });
+      // The new text nodes are not tagged: `unjustifyContent` joins them up again.
+      wrapper.replaceChild(frag, t);
+    }
+  }
+  return wrappers;
 }
 
 /**
@@ -358,10 +397,24 @@ interface ElementBreakpoints {
 }
 
 /**
+ * Options for `justifyContent`: TeX's spacing, penalties and tolerances, and the optional
+ * refinements of the microtype package.
+ */
+export interface JustifyOptions extends TypesettingOptions {
+  /**
+   * Apply letter spacing and character protrusion after breaking lines, in the manner of the
+   * microtype package for LaTeX. `true` uses `MICROTYPE_DEFAULTS`. Off unless set.
+   */
+  microtype: boolean | Partial<MicrotypeOptions>;
+}
+
+/**
  * Justify an existing paragraph.
  *
  * Justify the contents of `elements`, using `hyphenateFn` to apply hyphenation if
- * necessary.
+ * necessary. As TeX does, a paragraph is first set without hyphenation, accepting lines up to the
+ * badness `options.pretolerance`, and otherwise with hyphenation up to `options.tolerance`, which
+ * is relaxed only if it must be.
  *
  * To justify multiple paragraphs, it is more efficient to call `justifyContent`
  * once with all the elements to be processed, than to call `justifyContent`
@@ -371,7 +424,18 @@ interface ElementBreakpoints {
 export function justifyContent(
   elements: HTMLElement | HTMLElement[],
   hyphenateFn?: (word: string) => string[],
+  options: Partial<JustifyOptions> = {},
 ) {
+  const { microtype: microtypeOption, ...typesetting } = options;
+  const opts: TypesettingOptions = { ...TEX_DEFAULTS, ...typesetting };
+  const microtype: MicrotypeOptions | null = microtypeOption
+    ? { ...MICROTYPE_DEFAULTS, ...(microtypeOption === true ? {} : microtypeOption) }
+    : null;
+  const demerits = {
+    doubleHyphenPenalty: opts.doubleHyphenPenalty,
+    adjacentLooseTightPenalty: opts.adjacentLooseTightPenalty,
+  };
+
   // To avoid layout thrashing, we batch DOM layout reads and writes in this
   // function. ie. we first measure the available width and compute linebreaks
   // for all elements and then afterwards modify all the elements.
@@ -393,23 +457,29 @@ export function justifyContent(
   elements.forEach((el) => {
     const lineWidth = elementLineWidth(el);
     let items: DOMItem[] = [];
-    addItemsForNode(items, el, measure);
-    let breakpoints;
-    try {
-      // First try without hyphenation but a maximum stretch-factor for each
-      // space.
-      breakpoints = breakLines(items, lineWidth, {
-        maxAdjustmentRatio: 2.0,
-      });
-    } catch (e) {
-      if (e instanceof MaxAdjustmentExceededError) {
-        // Retry with hyphenation and unlimited stretching of each space.
-        items = [];
-        addItemsForNode(items, el, measure, hyphenateFn);
-        breakpoints = breakLines(items, lineWidth);
-      } else {
-        throw e;
+    let breakpoints: number[] | null = null;
+    if (opts.pretolerance >= 0) {
+      // First try without hyphenation, accepting lines up to the badness `pretolerance`.
+      addItemsForNode(items, el, measure, undefined, opts);
+      try {
+        breakpoints = breakLines(items, lineWidth, {
+          ...demerits,
+          maxAdjustmentRatio: badnessToAdjustmentRatio(opts.pretolerance),
+        });
+      } catch (e) {
+        if (!(e instanceof MaxAdjustmentExceededError)) {
+          throw e;
+        }
       }
+    }
+    if (!breakpoints) {
+      // Then with hyphenation, up to the badness `tolerance`, relaxed only if needed.
+      items = [];
+      addItemsForNode(items, el, measure, hyphenateFn, opts);
+      breakpoints = breakLines(items, lineWidth, {
+        ...demerits,
+        initialMaxAdjustmentRatio: badnessToAdjustmentRatio(opts.tolerance),
+      });
     }
     elementBreaks.push({ el, items, breakpoints, lineWidth });
   });
@@ -441,7 +511,7 @@ export function justifyContent(
       setRangeStartAtItem(r, startItem);
       r.setEnd(breakItem.node, breakItem.start);
       lineRanges.push(r);
-      endsWithHyphen.push(breakItem.type === 'penalty' && breakItem.flagged);
+      endsWithHyphen.push(breakItem.type === 'penalty' && breakItem.flagged && breakItem.width > 0);
       visibleLineWidths.push(actualWidths[b - 1]);
       visibleGlueCounts.push(glueCounts[b - 1]);
     }
@@ -465,26 +535,67 @@ export function justifyContent(
     });
 
     // Adjust inter-word spacing on each line and add hyphenation if needed.
+    const fontSize = parseFloat(getComputedStyle(el).fontSize);
     lineRanges.forEach((r, i) => {
       isolateRangeStart(r);
 
       const spaceDiff = lineWidth - visibleLineWidths[i];
-      const extraSpacePerGlue = spaceDiff / visibleGlueCounts[i];
+      const glueCount = visibleGlueCounts[i];
+      let wordSpacing = spaceDiff / glueCount;
+      let letterSpacing = 0;
 
       // If this is the final line and the natural spacing between words does
       // not need to be compressed, then don't try to expand the spacing to fill
       // the line.
       const isFinalLine = i === lineRanges.length - 1;
-      if (isFinalLine && extraSpacePerGlue >= 0) {
+      if (isFinalLine && wordSpacing >= 0) {
         return;
       }
 
-      const wrappedNodes = addWordSpacing(r, extraSpacePerGlue);
-      if (endsWithHyphen[i] && wrappedNodes.length > 0) {
-        const lastNode = wrappedNodes[wrappedNodes.length - 1];
+      // Collect all text nodes in range, skipping any non-inline elements and
+      // their children because those are treated as opaque blocks by the line-
+      // breaking step.
+      const texts = textNodesInRange(r, isTextOrInlineElement);
+
+      if (microtype && !isFinalLine) {
+        // Characters on the line, counting each run of spaces once since the browser collapses it.
+        const visible = Array.from(
+          r
+            .toString()
+            .trim()
+            .replace(/[^\S\u00a0\u2007\u202f\ufeff]+/g, ' '),
+        );
+        if (endsWithHyphen[i]) {
+          visible.push('-');
+        }
+        const lastChar = visible[visible.length - 1] ?? '';
+        const lastText = texts[texts.length - 1];
+        const context = (lastText?.parentNode as Element | null) ?? el;
+        const hang =
+          (microtype.protrusion[lastChar] ?? 0) * (lastChar ? measure(context, lastChar) : 0);
+        const slack = spaceDiff + hang;
+
+        // Letter spacing follows every character, but only the gaps before the last one move it.
+        const gaps = Math.max(visible.length - 1, 0);
+        const limit = microtype.maxLetterSpacing * fontSize;
+        const clamp = (x: number) => Math.max(-limit, Math.min(limit, x));
+        if (gaps > 0) {
+          letterSpacing = clamp(
+            ((glueCount > 0 ? microtype.letterSpacingShare : 1) * slack) / gaps,
+          );
+        }
+        wordSpacing = glueCount > 0 ? (slack - letterSpacing * gaps) / glueCount : 0;
+      }
+
+      const wrappers = setLineSpacing(
+        texts,
+        Number.isFinite(wordSpacing) ? wordSpacing : 0,
+        letterSpacing,
+      );
+      if (endsWithHyphen[i] && wrappers.length > 0) {
         const hyphen = document.createTextNode('-');
         tagNode(hyphen);
-        lastNode.parentNode!.appendChild(hyphen);
+        wrappers[wrappers.length - 1].appendChild(hyphen);
       }
     });
   });
