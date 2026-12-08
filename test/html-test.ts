@@ -1,7 +1,7 @@
 import { assert, describe, it, beforeEach, afterEach } from 'vitest';
 import enUsPatterns from 'hyphenation.en-us';
 
-import { justifyContent } from '../src/html';
+import { justifyContent, unjustifyContent } from '../src/html';
 import { createHyphenator } from '../src/hyphenate';
 
 const hyphenate = createHyphenator(enUsPatterns);
@@ -107,6 +107,31 @@ describe('html', () => {
       const secondResult = para.innerHTML;
 
       assert.equal(firstResult, secondResult);
+    });
+
+    it('re-justifies to the new width of a column that is sized to its content', () => {
+      // A grid column of \`1fr\` cannot shrink below its content. If the paragraph kept
+      // \`white-space: nowrap\` while it was measured again, its unbroken text would hold the
+      // column at the old width (or widen it), and the lines would be set for that width.
+      const grid = document.createElement('div');
+      grid.style.display = 'grid';
+      grid.style.gridTemplateColumns = '1fr';
+      grid.style.width = '300px';
+      document.body.appendChild(grid);
+      cleanupEls.push(grid);
+      const p = document.createElement('p');
+      p.textContent = 'This is some test content that should be wrapped and wrapped again';
+      grid.appendChild(p);
+
+      justifyContent(p);
+      grid.style.width = '120px';
+      justifyContent(p);
+
+      assert.isAtMost(p.getBoundingClientRect().width, 120);
+      const range = document.createRange();
+      range.selectNodeContents(p);
+      const right = Math.max(...Array.from(range.getClientRects()).map((r) => r.right));
+      assert.isAtMost(right, grid.getBoundingClientRect().right + 1);
     });
 
     it('removes existing hyphens that are no longer needed when re-justifying text', () => {
@@ -259,6 +284,51 @@ describe('html', () => {
       const lines2 = extractLines(p2);
       assert.deepEqual(lines1, ['test that', 'multiple paragraphs', 'are justified']);
       assert.deepEqual(lines1, lines2);
+    });
+  });
+
+  describe('unjustifyContent', () => {
+    let para: HTMLParagraphElement;
+
+    beforeEach(() => {
+      para = document.createElement('p');
+      para.innerHTML = 'This is some <i>test content</i> that should be wrapped';
+      para.style.width = '100px';
+      document.body.appendChild(para);
+    });
+
+    afterEach(() => {
+      para.remove();
+    });
+
+    it('restores the original content', () => {
+      const html = para.innerHTML;
+      justifyContent(para, hyphenate);
+      assert.notEqual(para.innerHTML, html);
+      unjustifyContent(para);
+      assert.equal(para.innerHTML, html);
+    });
+
+    it("restores the browser's own line wrapping", () => {
+      justifyContent(para);
+      assert.equal(para.style.whiteSpace, 'nowrap');
+      unjustifyContent(para);
+      assert.equal(para.style.whiteSpace, '');
+      assert.isAbove(para.getClientRects().length && para.getBoundingClientRect().height, 30);
+    });
+
+    it('restores a `white-space` value set on the element before it was justified', () => {
+      para.style.whiteSpace = 'pre-line';
+      justifyContent(para);
+      justifyContent(para);
+      unjustifyContent(para);
+      assert.equal(para.style.whiteSpace, 'pre-line');
+    });
+
+    it('leaves `white-space` alone on an element that was never justified', () => {
+      para.style.whiteSpace = 'pre-wrap';
+      unjustifyContent(para);
+      assert.equal(para.style.whiteSpace, 'pre-wrap');
     });
   });
 });

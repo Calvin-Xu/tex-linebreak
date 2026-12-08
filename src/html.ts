@@ -25,6 +25,12 @@ import {
 
 const NODE_TAG = 'insertedByTexLinebreak';
 
+/**
+ * The inline `white-space` of each element that `justifyContent` has set to `nowrap`, so that
+ * `unjustifyContent` can restore it.
+ */
+const originalWhiteSpace = new WeakMap<HTMLElement, string>();
+
 interface NodeOffset {
   node: Node;
   start: number;
@@ -387,6 +393,14 @@ export function unjustifyContent(el: HTMLElement) {
 
   // Re-join text nodes that were split by `justifyContent`.
   el.normalize();
+
+  // Let the browser wrap the text again. Without this the content would run on as a single line,
+  // and when `justifyContent` measures the element again, that line could widen a container sized
+  // to its content (a grid column of `1fr`, say), so that the new lines were set for that width.
+  if (originalWhiteSpace.has(el)) {
+    el.style.whiteSpace = originalWhiteSpace.get(el)!;
+    originalWhiteSpace.delete(el);
+  }
 }
 
 interface ElementBreakpoints {
@@ -516,7 +530,10 @@ export function justifyContent(
       visibleGlueCounts.push(glueCounts[b - 1]);
     }
 
-    // Disable automatic line wrap.
+    // Disable automatic line wrap. `unjustifyContent` restores the previous value.
+    if (!originalWhiteSpace.has(el)) {
+      originalWhiteSpace.set(el, el.style.whiteSpace);
+    }
     el.style.whiteSpace = 'nowrap';
 
     // Insert linebreaks.
