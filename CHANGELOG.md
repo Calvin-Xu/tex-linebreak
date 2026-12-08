@@ -15,6 +15,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
  - Keep words joined by a no-break space (U+00A0, U+2007, U+202F) together.
  - Allow a break after a hyphen or dash already in the text without adding a second hyphen.
  - Add an opt-in `microtype` option to `justifyContent`: per-line letter spacing and character protrusion.
+ - `unjustifyContent` restores the element's `white-space`, which `justifyContent` sets to `nowrap`.
+   Before, an unjustified paragraph ran on as one line, and re-justifying a paragraph in a container
+   sized to its content (such as a `1fr` grid column) set its lines for the width of that one line.
 
 ## [0.9.0] - 2026-04-22
 
